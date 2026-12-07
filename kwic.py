@@ -48,15 +48,17 @@ class CircularShifter:
 
 
 class Alphabetizer:
-    def __init__(self, bus: EventBus) -> None:
+    def __init__(self, bus: EventBus, reverse: bool = False) -> None:
         self.bus = bus
+        self.reverse = reverse
         self.shifts: list[str] = []
         bus.subscribe("shift", self.shifts.append)
         bus.subscribe("input_complete", self.on_complete)
 
     def on_complete(self) -> None:
         # sorted is stable: ties retain line order, then starting-word order.
-        self.bus.publish("sorted", sorted(self.shifts, key=str.casefold))
+        self.bus.publish("sorted", sorted(self.shifts, key=str.casefold,
+                                          reverse=self.reverse))
 
 
 class FileOutput:
@@ -70,11 +72,11 @@ class FileOutput:
                 stream.write(line + "\n")
 
 
-def build_pipeline(output: Path) -> EventBus:
+def build_pipeline(output: Path, reverse: bool = False) -> EventBus:
     bus = EventBus()
     LineNormalizer(bus)
     CircularShifter(bus)
-    Alphabetizer(bus)
+    Alphabetizer(bus, reverse=reverse)
     FileOutput(bus, output)
     return bus
 
@@ -125,13 +127,15 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--listen", nargs=2, metavar=("HOST", "PORT"),
                         help="accept one TCP connection (EOF finishes input)")
     parser.add_argument("--output", required=True, type=Path, metavar="FILE")
+    parser.add_argument("--reverse", action="store_true",
+                        help="sort casefold keys descending, preserving tie order")
     args = parser.parse_args(argv)
     if args.listen:
         try:
             port = port_number(args.listen[1])
         except argparse.ArgumentTypeError as exc:
             parser.error(str(exc))
-    bus = build_pipeline(args.output)
+    bus = build_pipeline(args.output, reverse=args.reverse)
     try:
         if args.input is not None:
             read_file(bus, args.input)

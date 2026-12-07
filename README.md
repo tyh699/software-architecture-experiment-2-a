@@ -8,6 +8,15 @@
 python kwic.py --input input.txt --output output.txt
 ```
 
+可选参数 `--reverse` 按 `str.casefold` 键降序排序，文件和 Socket 输入均支持：
+
+```powershell
+python kwic.py --input input.txt --output output.txt --reverse
+python kwic.py --listen 127.0.0.1 9000 --output socket-output.txt --reverse
+```
+
+默认不传此参数时仍按升序排序，输出与原有行为逐字节一致。降序仍保留重复项；排序键相同的结果保持原输入行顺序及行内移位生成顺序。例如输入两行 `a A`、`z`，降序结果依次为 `z`、`a A`、`A a`。
+
 `input.txt` 必须是 UTF-8，可以带文件开头 BOM。输出路径的父目录需要存在；输出文件不存在时创建，存在时覆盖。输入和输出路径可以相同，程序会在输入全部读取成功后才打开输出文件。
 
 例如输入：
@@ -50,7 +59,7 @@ python -c "import socket; s = socket.create_connection(('127.0.0.1', 9000)); s.s
 - 文件输入和 Socket 输入使用相同的 `utf-8-sig` 增量解码，只去掉整个输入开头的可选 BOM。文本中其他位置的 U+FEFF 会保留。非法 UTF-8 报错。
 - CRLF、LF、CR 都作为行结束符处理；每行使用无参数 `str.split()` 按 Unicode 空白分词，跳过空行或全空白行，词之间用一个 ASCII 空格连接。
 - 对包含 n 个词的一行，从起始词位置 0 到 n−1 生成全部 n 个循环移位，保留重复项，不修改单词大小写、标点或 Unicode 规范形式。
-- 使用 `sorted(shifts, key=str.casefold)` 排序。排序键是完整的规范化移位字符串的 casefold 结果，按 Python 字符串字典序比较；不是依赖地区设置的拼音或自然语言排序。同键结果保留输入行顺序及行内移位生成顺序。
+- 使用 `sorted(shifts, key=str.casefold, reverse=reverse)` 稳定排序，`reverse` 默认为 `False`，传入 `--reverse` 时为 `True`。排序键是完整的规范化移位字符串的 casefold 结果，按 Python 字符串字典序比较；不是依赖地区设置的拼音或自然语言排序。升序和降序的同键结果均保留输入行顺序及行内移位生成顺序，降序不会整体翻转升序结果。
 - 输出 UTF-8 无 BOM，使用 LF，每条结果末尾均有 LF。空输入生成零字节文件。Windows 下同样不会生成 CRLF。
 
 程序采用同步事件总线实现隐式调用。各处理组件订阅事件，由总线按注册顺序通知；输入适配器只发布原始行和完成事件，不直接调用移位、排序或输出组件：
@@ -83,6 +92,7 @@ python -m unittest discover -s tests -v
 测试无第三方依赖，使用临时目录与系统自动分配的本机 TCP 端口。覆盖：
 
 - 移位生成顺序、多行字典序、重复项、Unicode casefold 同键稳定性。
+- 文件与 Socket 两种模式的可选降序、同键跨行及行内稳定性、重复项保留、默认升序字节兼容，以及降序空输入、仅 BOM 和全空白输入；应用接口默认值与显式排序选项。
 - 开头 BOM、非开头 BOM、Unicode 空白、空输入、仅 BOM、空白行、混合换行和末行无换行。
 - 精确输出字节（UTF-8 无 BOM、LF、末尾 LF），以及相同输入输出路径。
 - 单次 Socket 多行输入、逐字节发送 UTF-8/BOM、关闭写端且保持读端开启、完整关闭连接、空连接。

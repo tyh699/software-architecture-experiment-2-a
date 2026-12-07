@@ -24,10 +24,11 @@ class KwicTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "kwic.py"), *map(str, args)],
                               capture_output=True, timeout=10)
 
-    def file_case(self, data, expected):
+    def file_case(self, data, expected, reverse=False):
         source = self.directory / "输入.txt"
         source.write_bytes(data)
-        result = self.cli("--input", source, "--output", self.output)
+        options = ["--reverse"] if reverse else []
+        result = self.cli("--input", source, "--output", self.output, *options)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_bytes(), expected.encode("utf-8"))
 
@@ -85,9 +86,11 @@ class KwicTests(unittest.TestCase):
         source.write_text("hello", encoding="utf-8")
         self.assertEqual(self.cli("--input", source, "--output", self.directory).returncode, 1)
 
-    def socket_case(self, data, expected, half_close):
+    def socket_case(self, data, expected, half_close, reverse=False):
+        options = ["--reverse"] if reverse else []
         process = subprocess.Popen([sys.executable, str(ROOT / "kwic.py"),
-                                    "--listen", "127.0.0.1", "0", "--output", str(self.output)],
+                                    "--listen", "127.0.0.1", "0", "--output", str(self.output),
+                                    *options],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             ready = queue.Queue()
@@ -119,6 +122,38 @@ class KwicTests(unittest.TestCase):
 
     def test_socket_empty(self):
         self.socket_case(b"", "", True)
+
+    def test_sort_options_in_both_input_modes(self):
+        # Fixed byte expectations distinguish casefold from lower(), and catch
+        # reversing the whole ascending result (including equal-key groups).
+        data = "\ufeffa A\r\nA a\nStraße\nSTRASSE\nstrasse\nx x".encode()
+        ascending = "a A\nA a\nA a\na A\nStraße\nSTRASSE\nstrasse\nx x\nx x\n"
+        descending = "x x\nx x\nStraße\nSTRASSE\nstrasse\na A\nA a\nA a\na A\n"
+        for mode in ("file", "socket"):
+            for reverse, expected in ((False, ascending), (True, descending)):
+                with self.subTest(mode=mode, reverse=reverse):
+                    if mode == "file":
+                        self.file_case(data, expected, reverse=reverse)
+                    else:
+                        self.socket_case(data, expected, True, reverse=reverse)
+
+    def test_reverse_empty_inputs_in_both_modes(self):
+        for data in (b"", codecs.BOM_UTF8, " \t\r\n\u2003\u00a0\n".encode()):
+            for mode in ("file", "socket"):
+                with self.subTest(mode=mode, data=data):
+                    if mode == "file":
+                        self.file_case(data, "", reverse=True)
+                    else:
+                        self.socket_case(data, "", False, reverse=True)
+
+    def test_pipeline_reverse_option_and_default_compatibility(self):
+        for options, expected in (({}, b"a A\nA a\nz\n"),
+                                  ({"reverse": False}, b"a A\nA a\nz\n"),
+                                  ({"reverse": True}, b"z\na A\nA a\n")):
+            with self.subTest(options=options):
+                bus = build_pipeline(self.output, **options)
+                publish_input(bus, ["a A", "z"])
+                self.assertEqual(self.output.read_bytes(), expected)
 
     def test_event_delivery_order(self):
         bus = EventBus()
